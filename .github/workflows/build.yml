@@ -1,0 +1,82 @@
+name: Build ApexOS ISO
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch: # Bottone manuale "Run workflow"
+  schedule:
+    - cron: '0 3 * * 0' # Ogni Domenica ore 03:00 UTC
+
+permissions:
+  contents: write # Per creare Release e caricare asset
+
+jobs:
+  build-iso:
+    name: Build ISO (x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150 # Timeout safety (build pesante)
+    
+    steps:
+      - name: 🛎️ Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 🐳 Esegui Build Script (Docker su Runner GitHub)
+        # Lo script build.sh gestisce tutto: docker run privileged, mkarchiso, chaotic-aur
+        run: |
+          chmod +x build.sh
+          # Passiamo variabili per labeling corretto
+          export GITHUB_REPOSITORY="${{ github.repository }}"
+          ./build.sh
+
+      - name: 📦 Trova ISO Generata
+        id: iso_file
+        run: |
+          FILE=$(find out -name '*.iso' -type f | head -n 1)
+          if [ -z "$FILE" ]; then echo "❌ ISO non trovata!"; exit 1; fi
+          echo "path=$FILE" >> $GITHUB_OUTPUT
+          echo "name=$(basename $FILE)" >> $GITHUB_OUTPUT
+
+      - name: 📤 Upload Artifact (Scaricabile da tab 'Actions' -> 'Artifacts')
+        uses: actions/upload-artifact@v4
+        with:
+          name: ApexOS-ISO
+          path: ${{ steps.iso_file.outputs.path }}
+          retention-days: 30
+
+      - name: 🚀 Crea/Aggiorna Release "Latest" (Link diretto download)
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "ApexOS Latest Build #${{ github.run_number }}"
+          body: |
+            ## 📥 Download ApexOS ISO
+            **Build:** ${{ github.run_number }} | **Data:** $(date +%Y-%m-%d) | **Commit:** ${{ github.sha }}
+            
+            ### 🎮 Caratteristiche Principali
+            - **Base:** Arch Linux (Rolling, Bleeding Edge, Veloce)
+            - **Kernel:** Linux-Zen (Ottimizzato Desktop/Latency/Gaming)
+            - **Desktop:** XFCE4 (Leggero ~300MB RAM, Classico, Stabile)
+            - **App Windows (.exe):** Wine 9+, Proton (Steam), **Lutris**, **Bottles**, **Heroic** preinstallati.
+            - **Gaming:** Steam, MangoHud, GovOverlay, Gamescope.
+            - **Installer Grafico:** **Calamares** (Partizionamento Btrfs+Snapshots, GRUB UEFI/BIOS, Utente, Lingua).
+            - **Driver GPU:** AMD/Intel (Mesa/Vulkan), Nvidia (DKMS Proprietario incluso).
+            - **App Base:** Firefox, LibreOffice, VLC, GIMP, KeePassXC, Thunar, Terminale moderno.
+            
+            ### 💽 Come Usare
+            1. Scarica `ApexOS-*.iso` qui sotto (Assets).
+            2. **USB (Consigliato):** `sudo dd if=ApexOS.iso of=/dev/sdX status=progress` / Rufus / BalenaEtcher / Ventoy.
+            3. **VM Test:** `qemu-system-x86_64 -enable-kvm -m 4G -cdrom ApexOS.iso`.
+            4. **Boot Live** -> Auto-login -> Desktop XFCE.
+            5. **Installa:** Doppio click icona **"💿 Installa ApexOS su Disco"** -> Segui wizard.
+            
+            ### ⚠️ Note
+            - ISO ~3.5-4.5 GB (Full Edition: Wine, Steam, LibreOffice, Nvidia DKMS).
+            - Primo boot Nvidia: `dkms` compila moduli (attendere ~1-2 min).
+            - Aggiornamenti: `sudo pacman -Syu` (Rolling Release).
+          draft: false
+          prerelease: false
+          files: ${{ steps.iso_file.outputs.path }}
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
